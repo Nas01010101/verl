@@ -16,36 +16,52 @@ import re
 
 _SOLUTION_CLIP_CHARS = 300
 
+_STRICT_PATTERN = re.compile("#### (\\-?[0-9\\.\\,]+)")
+_FLEXIBLE_PATTERN = re.compile("(\\-?[0-9\\.\\,]+)")
+_INVALID_ANSWERS = ("", ".")
+
+
+def _last_answer(solution_str, method):
+    """Extract the last answer from ``solution_str``, returning ``(answer, start_offset)``.
+
+    ``start_offset`` is the index the answer was matched at, or -1 when there is no answer.
+    """
+    if method == "strict":
+        # this also tests the formatting of the model
+        match = None
+        for match in _STRICT_PATTERN.finditer(solution_str):
+            pass
+        if match is None:
+            return None, -1
+        # take the last solution
+        return match.group(1).replace(",", "").replace("$", ""), match.start()
+
+    match = None
+    # find the last number that is not '.'
+    for candidate in _FLEXIBLE_PATTERN.finditer(solution_str):
+        if candidate.group(1) not in _INVALID_ANSWERS:
+            match = candidate
+    if match is None:
+        # no reward is there is no answer
+        return None, -1
+    return match.group(1), match.start()
+
 
 def extract_solution(solution_str, method="strict"):
     assert method in ["strict", "flexible"]
 
-    # Optimization: Regular expression matching on very long strings can be slow.
-    # For math problems, the final answer is usually at the end.
-    # We only match on the last 300 characters, which is a safe approximation for 300 tokens.
+    # Optimization: regular expression matching on very long strings can be slow, and for math
+    # problems the final answer is usually at the end, so match the last _SOLUTION_CLIP_CHARS
+    # characters first. This is only a FAST PATH, never a truncation: a model that keeps
+    # generating after its answer would otherwise be scored as wrong, and a match sitting on the
+    # left edge of the window may have been cut in half. Both cases fall back to the full string,
+    # which makes the result identical to matching without the window.
     if len(solution_str) > _SOLUTION_CLIP_CHARS:
-        solution_str = solution_str[-_SOLUTION_CLIP_CHARS:]
+        final_answer, start = _last_answer(solution_str[-_SOLUTION_CLIP_CHARS:], method)
+        if final_answer is not None and start > 0:
+            return final_answer
 
-    if method == "strict":
-        # this also tests the formatting of the model
-        solutions = re.findall("#### (\\-?[0-9\\.\\,]+)", solution_str)
-        if len(solutions) == 0:
-            final_answer = None
-        else:
-            # take the last solution
-            final_answer = solutions[-1].replace(",", "").replace("$", "")
-    elif method == "flexible":
-        answer = re.findall("(\\-?[0-9\\.\\,]+)", solution_str)
-        final_answer = None
-        if len(answer) == 0:
-            # no reward is there is no answer
-            pass
-        else:
-            invalid_str = ["", "."]
-            # find the last number that is not '.'
-            for final_answer in reversed(answer):
-                if final_answer not in invalid_str:
-                    break
+    final_answer, _ = _last_answer(solution_str, method)
     return final_answer
 
 
